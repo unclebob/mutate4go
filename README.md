@@ -60,7 +60,7 @@ mutate4go --help
 
 The tool automatically:
 
-- Runs coverage with `go test ./... -coverprofile=target/coverage/coverage.out`
+- Runs coverage with the configured test command plus `-coverprofile=target/coverage/coverage.out`
 - Runs a baseline test command, defaulting to `go test ./...`
 - Applies each covered mutation, runs tests with a timeout, and restores the original file
 - Runs mutations in parallel with isolated worker directories when `--max-workers` is greater than `1`

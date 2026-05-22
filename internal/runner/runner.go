@@ -167,13 +167,17 @@ func ensureCoverage(options cli.Options) (map[string][]coverage.Segment, error) 
 	if err := os.MkdirAll(filepath.Dir(CoverageProfile), 0o755); err != nil {
 		return nil, err
 	}
-	cmd := exec.Command("go", "test", "./...", "-coverprofile="+CoverageProfile)
+	cmd := exec.Command("sh", "-c", coverageCommand(options.TestCommand))
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	if err := cmd.Run(); err != nil {
 		return nil, fmt.Errorf("coverage failed: %w", err)
 	}
 	return coverage.LoadProfile(CoverageProfile)
+}
+
+func coverageCommand(testCommand string) string {
+	return testCommand + " -coverprofile=" + CoverageProfile
 }
 
 func baseline(command string) (time.Duration, error) {

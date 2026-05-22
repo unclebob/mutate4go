@@ -59,6 +59,14 @@ func TestRunMutationsParallelUsesIsolatedWorkerCopies(t *testing.T) {
 	}
 }
 
+func TestCoverageCommandUsesConfiguredTestCommand(t *testing.T) {
+	command := coverageCommand("go test ./internal/foo -run TestThing")
+	expected := "go test ./internal/foo -run TestThing -coverprofile=target/coverage/coverage.out"
+	if command != expected {
+		t.Fatalf("expected %q, got %q", expected, command)
+	}
+}
+
 func booleanSite(index int, content, marker string) mutations.Site {
 	start := strings.Index(content, marker) + strings.Index(marker, "true")
 	return mutations.Site{

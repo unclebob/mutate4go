@@ -55,7 +55,7 @@ mutate4go internal/foo/foo.go --max-workers 3
 
 The tool automatically:
 
-- Runs coverage with `go test ./... -coverprofile=target/coverage/coverage.out`
+- Runs coverage with the configured test command plus `-coverprofile=target/coverage/coverage.out`
 - Runs a baseline test command, defaulting to `go test ./...`
 - Applies each mutation, runs tests with a timeout, and restores the source file
 - Runs mutations in parallel with isolated worker directories when `--max-workers` is greater than `1`
