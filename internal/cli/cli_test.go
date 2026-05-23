@@ -18,7 +18,7 @@ func TestValidateSourceAndOptions(t *testing.T) {
 	if err := os.WriteFile(path, []byte("package sample\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	options := ValidateArgs([]string{path, "--lines", "3,5", "--timeout-factor", "2", "--test-command", "go test ./pkg"})
+	options := ValidateArgs([]string{path, "--lines", "3,5", "--timeout-factor", "2", "--test-command", "go test ./pkg", "--verbose"})
 	if options.Error != "" {
 		t.Fatal(options.Error)
 	}
@@ -27,6 +27,9 @@ func TestValidateSourceAndOptions(t *testing.T) {
 	}
 	if options.TimeoutFactor != 2 || options.TestCommand != "go test ./pkg" {
 		t.Fatalf("unexpected options: %#v", options)
+	}
+	if !options.Verbose {
+		t.Fatal("expected verbose")
 	}
 }
 

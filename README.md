@@ -54,6 +54,9 @@ mutate4go internal/foo/foo.go --test-command "go test ./internal/foo"
 # Run mutations in parallel with isolated workers
 mutate4go internal/foo/foo.go --max-workers 4
 
+# Log major actions before and after they run
+mutate4go internal/foo/foo.go --verbose
+
 # Show help
 mutate4go --help
 ```
@@ -68,6 +71,7 @@ The tool automatically:
 - Defaults to differential mutation when that footer manifest already exists
 - Prints a warning when mutation count exceeds `--mutation-warning` (default `50`)
 - Can reuse existing coverage data with `--reuse-coverage`
+- Can log major actions, arguments, and results to stderr with `--verbose`
 
 `--scan` is the fast structural mode. It skips coverage, skips test execution, and reports:
 

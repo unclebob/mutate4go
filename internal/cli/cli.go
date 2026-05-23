@@ -22,10 +22,12 @@ Options:
   --timeout-factor N     Mutation timeout multiplier vs baseline (default 10)
   --test-command CMD     Test command to run (default "go test ./...")
   --max-workers N        Run mutations in parallel using N isolated workers
+  --verbose              Log major actions before and after they run
   --help                 Print this help and exit
 `
 
 type Options struct {
+	Args            []string
 	SourcePath      string
 	Scan            bool
 	UpdateManifest  bool
@@ -37,6 +39,7 @@ type Options struct {
 	TimeoutFactor   int
 	TestCommand     string
 	MaxWorkers      int
+	Verbose         bool
 	Help            bool
 	Error           string
 }
@@ -50,55 +53,76 @@ func DefaultOptions() Options {
 }
 
 func ValidateArgs(args []string) Options {
+	rawArgs := append([]string(nil), args...)
+	verbose := false
+	for _, arg := range args {
+		if arg == "--verbose" {
+			verbose = true
+		}
+	}
 	for _, arg := range args {
 		if arg == "--help" {
-			return Options{Help: true}
+			options := DefaultOptions()
+			options.Args = rawArgs
+			options.Verbose = verbose
+			options.Help = true
+			return options
 		}
 	}
 	options := DefaultOptions()
+	options.Args = rawArgs
+	options.Verbose = verbose
+	fail := func(message string) Options {
+		failed := usageError(message)
+		failed.Args = rawArgs
+		failed.Verbose = verbose
+		return failed
+	}
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		switch arg {
+		case "--verbose":
+			options.Verbose = true
 		case "--scan":
 			if options.UpdateManifest || options.Lines != nil || options.SinceLastRun || options.MutateAll ||
 				options.TimeoutFactor != 10 || options.TestCommand != DefaultTestCommand || options.MaxWorkers != 0 {
-				return usageError("Cannot combine --scan with --update-manifest or mutation execution options.")
+				return fail("Cannot combine --scan with --update-manifest or mutation execution options.")
 			}
 			options.Scan = true
 		case "--update-manifest":
 			if options.Scan || options.Lines != nil || options.SinceLastRun || options.MutateAll ||
 				options.TimeoutFactor != 10 || options.TestCommand != DefaultTestCommand || options.MaxWorkers != 0 {
-				return usageError("Cannot combine --update-manifest with --scan or mutation execution options.")
+				return fail("Cannot combine --update-manifest with --scan or mutation execution options.")
 			}
 			options.UpdateManifest = true
 		case "--reuse-coverage", "--reuse-lcov":
 			options.ReuseCoverage = true
 		case "--since-last-run":
 			if options.Scan || options.UpdateManifest || options.Lines != nil || options.MutateAll {
-				return usageError("Cannot combine --since-last-run with --scan, --update-manifest, --lines, or --mutate-all.")
+				return fail("Cannot combine --since-last-run with --scan, --update-manifest, --lines, or --mutate-all.")
 			}
 			options.SinceLastRun = true
 		case "--mutate-all":
 			if options.Scan || options.UpdateManifest || options.Lines != nil || options.SinceLastRun {
-				return usageError("Cannot combine --mutate-all with --scan, --update-manifest, --lines, or --since-last-run.")
+				return fail("Cannot combine --mutate-all with --scan, --update-manifest, --lines, or --since-last-run.")
 			}
 			options.MutateAll = true
 		case "--lines", "--mutation-warning", "--timeout-factor", "--test-command", "--max-workers":
 			if i+1 >= len(args) {
-				return usageError("Missing value for " + arg + ".")
+				return fail("Missing value for " + arg + ".")
 			}
 			i++
 			var err error
 			options, err = consumeValueOption(options, arg, args[i])
 			if err != nil {
-				return usageError(err.Error())
+				return fail(err.Error())
 			}
 		default:
 			if strings.HasPrefix(arg, "--") {
-				return usageError("Unknown option: " + arg)
+				return fail("Unknown option: " + arg)
 			}
 			if options.SourcePath != "" {
-				return usageError("Unexpected extra argument: " + arg)
+				return fail("Unexpected extra argument: " + arg)
 			}
 			options.SourcePath = arg
 		}
@@ -107,10 +131,10 @@ func ValidateArgs(args []string) Options {
 		}
 	}
 	if options.SourcePath == "" {
-		return usageError("Missing source file argument.")
+		return fail("Missing source file argument.")
 	}
 	if _, err := os.Stat(options.SourcePath); err != nil {
-		return usageError("Source file not found: " + options.SourcePath)
+		return fail("Source file not found: " + options.SourcePath)
 	}
 	return options
 }

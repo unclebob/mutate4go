@@ -31,7 +31,7 @@ func TestRunMutationsParallelUsesIsolatedWorkerCopies(t *testing.T) {
 		booleanSite(0, original, "Flag = true"),
 		booleanSite(1, original, "Other = true"),
 	}
-	results, err := runMutations(sourcePath, original, sites, time.Second, "! grep -q false sample.go", 2)
+	results, err := runMutations(sourcePath, original, sites, time.Second, "! grep -q false sample.go", 2, false)
 	if err != nil {
 		t.Fatal(err)
 	}
