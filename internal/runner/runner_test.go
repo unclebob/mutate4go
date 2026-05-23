@@ -67,6 +67,54 @@ func TestCoverageCommandUsesConfiguredTestCommand(t *testing.T) {
 	}
 }
 
+func TestCopyProjectSkipsWorkerExcludedDirectories(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "go.mod"), "module sample\n")
+	writeFile(t, filepath.Join(root, "pkg", "sample.go"), "package pkg\n")
+	writeFile(t, filepath.Join(root, ".gocache", "cache"), "cache")
+	writeFile(t, filepath.Join(root, ".gomodcache", "mod"), "mod")
+	writeFile(t, filepath.Join(root, ".tools", "tool"), "tool")
+	writeFile(t, filepath.Join(root, "target", "coverage", "coverage.out"), "coverage")
+	writeFile(t, filepath.Join(root, "target", "mutation-workers", "old-run", "worker-1", "old"), "old")
+
+	workerRoot := filepath.Join(root, "target", "mutation-workers", "run-1", "worker-1")
+	if err := copyProject(root, workerRoot); err != nil {
+		t.Fatal(err)
+	}
+
+	assertExists(t, filepath.Join(workerRoot, "go.mod"))
+	assertExists(t, filepath.Join(workerRoot, "pkg", "sample.go"))
+	assertNotExists(t, filepath.Join(workerRoot, ".gocache"))
+	assertNotExists(t, filepath.Join(workerRoot, ".gomodcache"))
+	assertNotExists(t, filepath.Join(workerRoot, ".tools"))
+	assertNotExists(t, filepath.Join(workerRoot, "target", "coverage"))
+	assertNotExists(t, filepath.Join(workerRoot, "target", "mutation-workers", "old-run"))
+}
+
+func writeFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func assertExists(t *testing.T, path string) {
+	t.Helper()
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("expected %s to exist: %v", path, err)
+	}
+}
+
+func assertNotExists(t *testing.T, path string) {
+	t.Helper()
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("expected %s not to exist, stat err=%v", path, err)
+	}
+}
+
 func booleanSite(index int, content, marker string) mutations.Site {
 	start := strings.Index(content, marker) + strings.Index(marker, "true")
 	return mutations.Site{

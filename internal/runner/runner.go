@@ -496,7 +496,7 @@ func copyProject(src, dst string) error {
 		if rel == "." {
 			return os.MkdirAll(dst, 0o755)
 		}
-		if shouldSkipCopy(rel, entry) {
+		if shouldSkipCopy(rel) {
 			if entry.IsDir() {
 				return filepath.SkipDir
 			}
@@ -524,13 +524,11 @@ func copyProject(src, dst string) error {
 	})
 }
 
-func shouldSkipCopy(rel string, entry os.DirEntry) bool {
-	if rel == ".git" || strings.HasPrefix(rel, ".git"+string(os.PathSeparator)) {
-		return true
-	}
-	if rel == filepath.Join("target", "mutation-workers") ||
-		strings.HasPrefix(rel, filepath.Join("target", "mutation-workers")+string(os.PathSeparator)) {
-		return true
+func shouldSkipCopy(rel string) bool {
+	for _, dir := range []string{".git", ".gocache", ".gomodcache", ".tools", "target"} {
+		if rel == dir || strings.HasPrefix(rel, dir+string(os.PathSeparator)) {
+			return true
+		}
 	}
 	return false
 }
