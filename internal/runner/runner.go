@@ -298,8 +298,31 @@ func ensureCoverage(options cli.Options) (map[string][]coverage.Segment, error) 
 	return profile, err
 }
 
+// coverageCommand builds the profile mutate4go selects sites from.
+//
+// -coverpkg=./... is not an optimisation. Without it `go test` records coverage
+// only for the package under test, so a file exercised by a test in a DIFFERENT
+// package reads as zero-covered. Every site in that file is then skipped, and a
+// skipped site is neither killed nor reported as a survivor — the file passes
+// having had no mutant run against it, and the report says "0 mutated" rather
+// than anything a reader would question.
+//
+// That is the worst failure a mutation tool has, because it is silent and it is
+// biased: the files most likely to be tested across a package boundary are test
+// harnesses, fakes and DSLs, which are exactly the code where an assertion that
+// survives mutation means a check that does not check.
+//
+// Measured on one real project (a Go service with a Gherkin acceptance harness),
+// same tree and same suite, three files that reported 0/0:
+//
+//	dsl.go              0 / 60 covered   ->   47 / 60
+//	fake_driver.go      0 / 29 covered   ->   27 / 29
+//	fake_driver_asset   0 / 60 covered   ->   54 / 60
+//
+// and the newly-reachable sites produced 22 survivors, including every mutant of
+// the one function asserting that a write happens before the delete it replaces.
 func coverageCommand(testCommand string) string {
-	return testCommand + " -coverprofile=" + CoverageProfile
+	return testCommand + " -coverpkg=./... -coverprofile=" + CoverageProfile
 }
 
 func baseline(command string, verbose bool) (time.Duration, error) {
