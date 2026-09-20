@@ -61,9 +61,20 @@ func TestRunMutationsParallelUsesIsolatedWorkerCopies(t *testing.T) {
 
 func TestCoverageCommandUsesConfiguredTestCommand(t *testing.T) {
 	command := coverageCommand("go test ./internal/foo -run TestThing")
-	expected := "go test ./internal/foo -run TestThing -coverprofile=target/coverage/coverage.out"
+	expected := "go test ./internal/foo -run TestThing -coverpkg=./... -coverprofile=target/coverage/coverage.out"
 	if command != expected {
 		t.Fatalf("expected %q, got %q", expected, command)
+	}
+}
+
+// The flag this test exists for. Without -coverpkg, a file exercised only by a
+// test in another package reads as zero-covered, every site in it is skipped,
+// and the file passes with no mutant ever run against it. Asserted separately
+// from the string above so that a later change to the profile path or the test
+// command cannot quietly take the flag with it.
+func TestCoverageCommandMeasuresEveryPackage(t *testing.T) {
+	if !strings.Contains(coverageCommand("go test ./..."), "-coverpkg=./...") {
+		t.Fatal("coverage command omits -coverpkg: cross-package coverage will read as zero and those sites will be skipped silently")
 	}
 }
 
