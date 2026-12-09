@@ -28,6 +28,7 @@ Options:
   --no-schemata          Compile every mutant on its own (slow; for diagnosis)
   --in-place             Write each mutant into the source file, one at a time,
                          for test commands that read the source from disk
+  --shared-cache         Let mutation builds write to the regular go build cache
   --verbose              Log major actions before and after they run
   --help                 Print this help and exit
 `
@@ -50,6 +51,7 @@ type Options struct {
 	AllowGenerated  bool
 	NoSchemata      bool
 	InPlace         bool
+	SharedCache     bool
 	Verbose         bool
 	Help            bool
 	Error           string
@@ -117,6 +119,8 @@ func ValidateArgs(args []string) Options {
 				return fail("Cannot combine --no-schemata with --scan or --update-manifest.")
 			}
 			options.NoSchemata = true
+		case "--shared-cache":
+			options.SharedCache = true
 		case "--in-place":
 			if options.Scan || options.UpdateManifest {
 				return fail("Cannot combine --in-place with --scan or --update-manifest.")

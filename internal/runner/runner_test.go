@@ -12,7 +12,21 @@ import (
 	"time"
 
 	"github.com/unclebob/mutate4go/internal/cli"
+	"github.com/unclebob/mutate4go/internal/gocache"
 )
+
+// The runner points GOCACHEPROG at os.Executable(), which under go test is
+// this test binary: it must serve the cache instead of rerunning the tests.
+func TestMain(m *testing.M) {
+	if len(os.Args) == 4 && os.Args[1] == gocache.Arg {
+		if err := gocache.Serve(os.Stdin, os.Stdout, os.Args[2], os.Args[3]); err != nil {
+			os.Stderr.WriteString(err.Error() + "\n")
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
 
 const calcSource = `package calc
 

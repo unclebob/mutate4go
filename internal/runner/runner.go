@@ -18,6 +18,7 @@ import (
 
 	"github.com/unclebob/mutate4go/internal/cli"
 	"github.com/unclebob/mutate4go/internal/coverage"
+	"github.com/unclebob/mutate4go/internal/gocache"
 	"github.com/unclebob/mutate4go/internal/manifest"
 	"github.com/unclebob/mutate4go/internal/mutations"
 	"github.com/unclebob/mutate4go/internal/schemata"
@@ -259,6 +260,9 @@ func Mutate(options cli.Options) error {
 		session.importPath = importPath
 		stop := onInterrupt(session.cleanup)
 		results, err = session.run(selected)
+		if n := session.discardedCache(); n > 0 && err == nil {
+			fmt.Printf("Mutation builds kept out of the go build cache: %d MB\n", n>>20)
+		}
 		stop()
 		session.cleanup()
 		if err != nil {
@@ -283,6 +287,8 @@ type session struct {
 	dir        string
 	importPath string
 	legacy     bool
+	cacheProg  string
+	cacheLayer string
 
 	schemaOverlay string
 	switched      map[int]bool
@@ -303,10 +309,54 @@ func newSession(options cli.Options, original string) (*session, error) {
 	if options.InPlace || strings.ContainsAny(dir, " \t") || strings.Contains(os.Getenv("GOFLAGS"), "-overlay") {
 		s.legacy = true
 	}
+	if !options.SharedCache && os.Getenv("GOCACHEPROG") == "" {
+		s.cacheLayer = filepath.Join(dir, "buildcache")
+		s.cacheProg = buildCacheLayer(s.cacheLayer)
+	}
+	verbosef(options, "build cache layer=%q", s.cacheProg)
 	return s, nil
 }
 
+// buildCacheLayer returns a GOCACHEPROG that serves the regular build cache
+// read-only with writes going to layer, or "" when that is not possible.
+func buildCacheLayer(layer string) string {
+	exe, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	var out bytes.Buffer
+	if r := execute(command{Shell: "go env GOCACHE", Output: &out, Timeout: time.Minute}); r.Err != nil {
+		return ""
+	}
+	main := strings.TrimSpace(out.String())
+	if main == "" || main == "off" || !filepath.IsAbs(main) {
+		return ""
+	}
+	return gocache.Command(exe, main, layer)
+}
+
+// discardedCache reports how much the mutation builds wrote to the layer,
+// all of which goes away with the session.
+func (s *session) discardedCache() int64 {
+	var total int64
+	if s.cacheLayer == "" {
+		return 0
+	}
+	_ = filepath.WalkDir(s.cacheLayer, func(_ string, d os.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			if info, err := d.Info(); err == nil {
+				total += info.Size()
+			}
+		}
+		return nil
+	})
+	return total
+}
+
 func (s *session) cleanup() {
+	if n := s.discardedCache(); n > 0 {
+		verbosef(s.options, "discarding %d MB of mutation builds", n>>20)
+	}
 	if s.legacy {
 		s.restoreOnce.Do(func() {
 			_ = os.WriteFile(s.options.SourcePath, []byte(s.original), 0o644)
@@ -445,6 +495,11 @@ func (s *session) overlayHonored() bool {
 	result := execute(command{Shell: s.options.TestCommand, Env: s.env(overlay, "", true), Output: &out})
 	honored := result.Err != nil && strings.Contains(out.String(), canary)
 	verbosef(s.options, "overlay canary honored=%t duration=%s", honored, result.Duration)
+	if !honored && s.cacheProg != "" && strings.Contains(strings.ToLower(out.String()), "cacheprog") {
+		fmt.Println("Note: the build cache layer failed; mutation builds will write to the regular go build cache.")
+		s.cacheProg = ""
+		return s.overlayHonored()
+	}
 	return honored
 }
 
@@ -513,6 +568,9 @@ func (s *session) env(overlay, mutant string, uncached bool) []string {
 		flags = append(flags, "-count=1")
 	}
 	env := append(os.Environ(), "GOFLAGS="+strings.Join(flags, " "))
+	if s.cacheProg != "" {
+		env = append(env, "GOCACHEPROG="+s.cacheProg)
+	}
 	return append(env, schemata.EnvVar+"="+mutant)
 }
 

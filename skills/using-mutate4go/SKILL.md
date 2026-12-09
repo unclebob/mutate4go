@@ -68,6 +68,7 @@ The tool automatically:
 - Falls back to writing mutants into the file when the test command does not go through the go tool; use `--in-place` when the command also checks the source file on disk
 - Runs mutants in parallel in the same directory when `--max-workers` is greater than `1`
 - Kills the whole process tree of a test command that times out
+- Keeps mutation builds in a throwaway layer over the go build cache, so runs do not grow it (`--shared-cache` turns this off)
 - Writes an embedded footer manifest with `tested_at` and function hashes after a run
 - Defaults to differential mutation when that footer manifest already exists
 - Can reuse existing coverage data with `--reuse-coverage`

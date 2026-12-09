@@ -66,6 +66,9 @@ mutate4go internal/foo/foo_gen.go --allow-generated
 # For test commands that read the source file from disk (see "How mutants run")
 mutate4go internal/foo/foo.go --in-place
 
+# Let mutation builds write to the regular go build cache
+mutate4go internal/foo/foo.go --shared-cache
+
 # Log major actions before and after they run
 mutate4go internal/foo/foo.go --verbose
 
@@ -81,6 +84,7 @@ The tool automatically:
 - Compiles the selected mutants once, behind run-time switches, instead of once per mutant (see "How mutants run")
 - Runs a baseline with the test cache disabled and derives the timeouts from it
 - Kills the whole process tree of a test command that times out, and of every running test command on Ctrl-C
+- Keeps mutation builds out of the go build cache (see "Build cache")
 - Writes an embedded footer manifest with the last test date and function hashes
 - Defaults to differential mutation when that footer manifest already exists
 - Prints a warning when mutation count exceeds `--mutation-warning` (default `50`)
@@ -130,6 +134,20 @@ disk honors the overlay but its disk check would not see the mutant: use
 `--in-place` for such commands.
 
 Mutant runs use `-vet=off`: a vet complaint is not a test killing the mutant.
+
+## Build cache
+
+Every compiled mutant leaves objects in the go build cache that nothing will
+ever ask for again, and the go command only trims entries unused for five
+days: a night of mutation runs can leave tens of gigabytes behind. mutate4go
+therefore runs its builds with `GOCACHEPROG` pointing at itself: reads come
+from the regular build cache, so dependencies stay warm, while everything the
+run writes goes to a temporary layer that is deleted when the run ends. The
+run reports how much it kept out of the cache. Coverage runs still use the
+regular cache.
+
+The layer is skipped when `GOCACHEPROG` is already set, and `--shared-cache`
+turns it off. It needs Go 1.24 or later; older toolchains ignore it.
 
 ## Results
 
