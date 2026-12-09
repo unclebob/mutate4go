@@ -237,8 +237,8 @@ func assertInPlaceKill(t *testing.T, root string, r report) {
 		t.Fatalf("grep should kill the >= -> > mutant: %v", r.Summary)
 	}
 	content, _ := os.ReadFile(filepath.Join(root, "calc", "calc.go"))
-	if !strings.HasPrefix(string(content), calcSource) {
-		t.Fatalf("in-place run did not restore the source:\n%s", content)
+	if !strings.HasPrefix(string(content), calcSource) || !strings.Contains(string(content), "mutate4go-manifest-begin") {
+		t.Fatalf("in-place run did not restore the source and write the manifest:\n%s", content)
 	}
 }
 

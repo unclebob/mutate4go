@@ -239,7 +239,25 @@ func Mutate(options cli.Options) error {
 	if err != nil {
 		verbosef(options, "import path lookup failed: %v", err)
 	}
-	profile, err := ensureCoverage(options, importPath)
+	session, err := newSession(options, analysis)
+	if err != nil {
+		return err
+	}
+	session.importPath = importPath
+	stop := onInterrupt(session.cleanup)
+	defer func() {
+		stop()
+		session.cleanup()
+	}()
+	// The coverage build is instrumented and only reused if the same package
+	// is mutated again within the cache's five-day trim window, so it goes
+	// to the throwaway layer as well.
+	profile, err := ensureCoverage(options, importPath, session.coverageEnv())
+	if err != nil && session.cacheProg != "" {
+		fmt.Println("Note: coverage failed with the build cache layer; retrying with the regular go build cache.")
+		session.cacheProg = ""
+		profile, err = ensureCoverage(options, importPath, nil)
+	}
 	if err != nil {
 		return err
 	}
@@ -253,21 +271,16 @@ func Mutate(options cli.Options) error {
 
 	var results []Result
 	if len(selected) > 0 {
-		session, err := newSession(options, analysis)
-		if err != nil {
-			return err
-		}
-		session.importPath = importPath
-		stop := onInterrupt(session.cleanup)
 		results, err = session.run(selected)
-		if n := session.discardedCache(); n > 0 && err == nil {
-			fmt.Printf("Mutation builds kept out of the go build cache: %d MB\n", n>>20)
-		}
-		stop()
-		session.cleanup()
+		// In-place runs must put the source back before the manifest is
+		// written into it.
+		session.restore()
 		if err != nil {
 			return err
 		}
+	}
+	if n := session.discardedCache(); n > 0 {
+		fmt.Printf("Mutation builds kept out of the go build cache: %d MB\n", n>>20)
 	}
 	summarize(results, uncovered)
 	if options.ReportJSON != "" {
@@ -357,13 +370,19 @@ func (s *session) cleanup() {
 	if n := s.discardedCache(); n > 0 {
 		verbosef(s.options, "discarding %d MB of mutation builds", n>>20)
 	}
-	if s.legacy {
-		s.restoreOnce.Do(func() {
-			_ = os.WriteFile(s.options.SourcePath, []byte(s.original), 0o644)
-			_ = manifest.CleanupBackup(s.options.SourcePath)
-		})
-	}
+	s.restore()
 	_ = os.RemoveAll(s.dir)
+}
+
+// restore puts the original source back after in-place mutation, once.
+func (s *session) restore() {
+	if !s.legacy {
+		return
+	}
+	s.restoreOnce.Do(func() {
+		_ = os.WriteFile(s.options.SourcePath, []byte(s.original), 0o644)
+		_ = manifest.CleanupBackup(s.options.SourcePath)
+	})
 }
 
 func (s *session) run(selected []mutations.Site) ([]Result, error) {
@@ -753,7 +772,16 @@ func CoverageProfile() string {
 	return filepath.Join(base, "mutate4go", hex.EncodeToString(sum[:8]), "coverage.out")
 }
 
-func ensureCoverage(options cli.Options, importPath string) (map[string][]coverage.Segment, error) {
+// coverageEnv is the environment of the coverage run: unchanged except for
+// the build cache layer.
+func (s *session) coverageEnv() []string {
+	if s.cacheProg == "" {
+		return nil
+	}
+	return append(os.Environ(), "GOCACHEPROG="+s.cacheProg)
+}
+
+func ensureCoverage(options cli.Options, importPath string, env []string) (map[string][]coverage.Segment, error) {
 	path := CoverageProfile()
 	if options.ReuseCoverage {
 		profile, err := coverage.LoadProfile(path)
@@ -774,7 +802,7 @@ func ensureCoverage(options cli.Options, importPath string) (map[string][]covera
 	}
 	shell := coverageCommand(options.TestCommand, path, importPath)
 	verbosef(options, "coverage command start command=%q", shell)
-	result := execute(command{Shell: shell, Output: os.Stdout})
+	result := execute(command{Shell: shell, Env: env, Output: os.Stdout})
 	if result.Err != nil {
 		return nil, fmt.Errorf("coverage failed: %w", result.Err)
 	}
