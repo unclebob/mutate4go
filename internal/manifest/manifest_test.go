@@ -34,3 +34,18 @@ func TestChangedFunctionIDs(t *testing.T) {
 		t.Fatalf("unexpected changed set: %#v", changed)
 	}
 }
+
+func TestExternalManifestRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	m := Manifest{Version: 1, TestedAt: "now", Functions: []Function{{ID: "func/F", Hash: "h"}}}
+	if err := SaveExternal(dir, "internal/a/b.go", m); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := LoadExternal(dir, "internal/a/c.go"); ok {
+		t.Fatal("manifest of another file was found")
+	}
+	got, ok := LoadExternal(dir, "internal/a/b.go")
+	if !ok || len(got.Functions) != 1 || got.Functions[0].ID != "func/F" {
+		t.Fatalf("unexpected manifest: %#v %t", got, ok)
+	}
+}
