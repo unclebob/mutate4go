@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -147,4 +148,43 @@ func hash(value string) string {
 
 func normalize(value string) string {
 	return strings.Join(strings.Fields(value), " ")
+}
+
+// ExternalPath is where a manifest lives when it is kept out of the source
+// tree: one file per source, named after its path relative to the working
+// directory so two files with the same name never collide.
+func ExternalPath(dir, sourcePath string) string {
+	rel := sourcePath
+	if abs, err := filepath.Abs(sourcePath); err == nil {
+		if wd, err := os.Getwd(); err == nil {
+			if r, err := filepath.Rel(wd, abs); err == nil && !strings.HasPrefix(r, "..") {
+				rel = r
+			}
+		}
+	}
+	name := strings.NewReplacer("/", "__", "\\", "__", ":", "_").Replace(filepath.ToSlash(rel))
+	return filepath.Join(dir, name+".manifest.json")
+}
+
+func LoadExternal(dir, sourcePath string) (*Manifest, bool) {
+	data, err := os.ReadFile(ExternalPath(dir, sourcePath))
+	if err != nil {
+		return nil, false
+	}
+	var m Manifest
+	if err := json.Unmarshal(data, &m); err != nil {
+		return nil, false
+	}
+	return &m, true
+}
+
+func SaveExternal(dir, sourcePath string, m Manifest) error {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(ExternalPath(dir, sourcePath), append(data, '\n'), 0o644)
 }
