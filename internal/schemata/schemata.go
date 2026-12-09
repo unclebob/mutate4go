@@ -261,10 +261,12 @@ var errorPosition = regexp.MustCompile(`([^\s:]+\.go):(\d+)(?::(\d+))?: (.*)`)
 
 var mentionedID = regexp.MustCompile(`mutate4go\w*\[?[^(]*\]?\("(\d+)"`)
 
-// FailingSites maps compiler or vet errors in output back to the schema sites
-// that caused them. unmapped is true when an error points into the source file
-// but at no switched site, which means the schema as a whole is unusable.
-func (s *Schema) FailingSites(output, sourcePath string) (sites map[int]bool, unmapped bool) {
+// FailingSites maps compiler errors in output back to the schema sites that
+// caused them. Errors name the file under any of paths: the source, or the
+// overlay file holding the schema, which is what go build reports when the
+// schema reaches it through -overlay. unmapped is true when an error points
+// into the file but at no switched site, so the schema as a whole is unusable.
+func (s *Schema) FailingSites(output string, paths ...string) (sites map[int]bool, unmapped bool) {
 	sites = map[int]bool{}
 	lineStarts := []int{0}
 	for i, c := range s.Text {
@@ -274,7 +276,7 @@ func (s *Schema) FailingSites(output, sourcePath string) (sites map[int]bool, un
 	}
 	for _, outLine := range strings.Split(output, "\n") {
 		m := errorPosition.FindStringSubmatch(outLine)
-		if m == nil || !samePath(m[1], sourcePath) {
+		if m == nil || !anySamePath(m[1], paths) {
 			continue
 		}
 		line, _ := strconv.Atoi(m[2])
@@ -333,6 +335,15 @@ func (s *Schema) FailingSites(output, sourcePath string) (sites map[int]bool, un
 		sites[s.spans[best].site] = true
 	}
 	return sites, unmapped
+}
+
+func anySamePath(reported string, paths []string) bool {
+	for _, p := range paths {
+		if samePath(reported, p) {
+			return true
+		}
+	}
+	return false
 }
 
 func samePath(reported, source string) bool {

@@ -382,6 +382,10 @@ func timeoutFor(factor int, baseline time.Duration) time.Duration {
 	return timeout
 }
 
+// schemaName is distinctive because compiler errors name the overlay file,
+// and a project file of the same name must not be mistaken for it.
+const schemaName = "mutate4go_schema"
+
 // buildSchema compiles all selected sites into one schema. Sites whose
 // switched form does not type-check are dropped from the schema (they still
 // run, compiled on their own) and the schema is rebuilt.
@@ -402,7 +406,7 @@ func (s *session) buildSchema(selected []mutations.Site) (time.Duration, int, er
 		if err != nil {
 			return 0, 0, err
 		}
-		overlay := s.writeOverlay("schema", schema.Text)
+		overlay := s.writeOverlay(schemaName, schema.Text)
 		out, dur, err := s.baseline(overlay)
 		if err == nil {
 			s.schemaOverlay = overlay
@@ -414,7 +418,7 @@ func (s *session) buildSchema(selected []mutations.Site) (time.Duration, int, er
 			verbosef(s.options, "schema build attempt=%d switched=%d duration=%s", attempt+1, count, dur)
 			return dur, count, nil
 		}
-		failing, unmapped := schema.FailingSites(out, s.options.SourcePath)
+		failing, unmapped := schema.FailingSites(out, s.options.SourcePath, filepath.Join(s.dir, schemaName+".go"))
 		verbosef(s.options, "schema build attempt=%d failed failing_sites=%d unmapped=%t", attempt+1, len(failing), unmapped)
 		if unmapped || len(failing) == 0 {
 			// Not a type error we can pin on a site (for example a test that

@@ -42,6 +42,12 @@ func Both(a, b bool) bool {
 	return a && b || false
 }
 
+// The switched + needs a number, so this site cannot stay in the schema;
+// its textual mutant (n - "!") does not compile either.
+func Greet(n string) string {
+	return n + "!"
+}
+
 func Spin(n int) int {
 	for i := 0; i != n; i = i + 1 {
 	}
@@ -65,6 +71,9 @@ func TestCalc(t *testing.T) {
 	}
 	if !Both(true, true) || Both(true, false) {
 		t.Fatal("both")
+	}
+	if Greet("a") != "a!" {
+		t.Fatal("greet")
 	}
 	if Spin(3) != 3 {
 		t.Fatal("spin")
@@ -147,6 +156,12 @@ func TestSwitchedRunMatchesCompilingEveryMutant(t *testing.T) {
 	}
 	if modes[ModeSwitched] == 0 {
 		t.Fatalf("no mutant ran switched: %v", modes)
+	}
+	if modes[ModeCompiled] == 0 || modes[ModeSwitched] < modes[ModeCompiled] {
+		t.Fatalf("one unswitchable site should not abandon the schema: %v", modes)
+	}
+	if switched.Summary[StatusInvalid] != 1 {
+		t.Fatalf("expected the string + mutant to be invalid: %v", switched.Summary)
 	}
 	if switched.Summary[StatusSurvived] == 0 || switched.Summary[StatusKilled] == 0 || switched.Summary[StatusTimeout] == 0 {
 		t.Fatalf("expected killed, survived and timed-out mutants: %v", switched.Summary)
