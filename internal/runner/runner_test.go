@@ -1,94 +1,266 @@
 package runner
 
 import (
+	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
-	"github.com/unclebob/mutate4go/internal/mutations"
+	"github.com/unclebob/mutate4go/internal/cli"
 )
 
-func TestRunMutationsParallelUsesIsolatedWorkerCopies(t *testing.T) {
+const calcSource = `package calc
+
+func Clamp(x, lo, hi int) int {
+	if x < lo {
+		return lo
+	}
+	if x > hi {
+		return hi
+	}
+	return x
+}
+
+func IsAdult(age int) bool {
+	return age >= 18
+}
+
+func Sum(xs []int) int {
+	total := 0
+	for _, x := range xs {
+		total = total + x
+	}
+	return total
+}
+
+func Both(a, b bool) bool {
+	return a && b || false
+}
+
+func Spin(n int) int {
+	for i := 0; i != n; i = i + 1 {
+	}
+	return n
+}
+`
+
+const calcTest = `package calc
+
+import "testing"
+
+func TestCalc(t *testing.T) {
+	if Clamp(5, 0, 10) != 5 || Clamp(-1, 0, 10) != 0 || Clamp(11, 0, 10) != 10 {
+		t.Fatal("clamp")
+	}
+	if !IsAdult(20) || IsAdult(10) {
+		t.Fatal("adult")
+	}
+	if Sum([]int{1, 2, 3}) != 6 {
+		t.Fatal("sum")
+	}
+	if !Both(true, true) || Both(true, false) {
+		t.Fatal("both")
+	}
+	if Spin(3) != 3 {
+		t.Fatal("spin")
+	}
+}
+`
+
+func calcModule(t *testing.T) string {
+	t.Helper()
+	if _, err := exec.LookPath("go"); err != nil {
+		t.Skip("go tool not available")
+	}
 	root := t.TempDir()
-	previousDir, err := os.Getwd()
+	writeFile(t, filepath.Join(root, "go.mod"), "module example.com/calc\n\ngo 1.21\n")
+	writeFile(t, filepath.Join(root, "calc", "calc.go"), calcSource)
+	writeFile(t, filepath.Join(root, "calc", "calc_test.go"), calcTest)
+	previous, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Chdir(root); err != nil {
 		t.Fatal(err)
 	}
-	defer os.Chdir(previousDir)
+	cache := filepath.Dir(CoverageProfile())
+	t.Cleanup(func() { _ = os.RemoveAll(cache) })
+	t.Cleanup(func() { _ = os.Chdir(previous) })
+	return root
+}
 
-	original := "package sample\n\nvar Flag = true\nvar Other = true\n"
-	sourcePath := "sample.go"
-	if err := os.WriteFile(sourcePath, []byte(original), 0o644); err != nil {
+func mutateReport(t *testing.T, args ...string) report {
+	t.Helper()
+	reportPath := filepath.Join(t.TempDir(), "report.json")
+	base := []string{"calc/calc.go", "--report-json", reportPath}
+	if !strings.Contains(strings.Join(args, " "), "--lines") {
+		base = append(base, "--mutate-all")
+	}
+	options := cli.ValidateArgs(append(base, args...))
+	if options.Error != "" {
+		t.Fatal(options.Error)
+	}
+	if err := Run(options); err != nil {
 		t.Fatal(err)
 	}
-
-	sites := []mutations.Site{
-		booleanSite(0, original, "Flag = true"),
-		booleanSite(1, original, "Other = true"),
-	}
-	results, err := runMutations(sourcePath, original, sites, time.Second, "! grep -q false sample.go", 2, false)
+	data, err := os.ReadFile(reportPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(results) != 2 {
-		t.Fatalf("expected 2 results, got %d", len(results))
+	var r report
+	if err := json.Unmarshal(data, &r); err != nil {
+		t.Fatal(err)
 	}
-	for _, result := range results {
-		if result.Status != "killed" {
-			t.Fatalf("expected killed result, got %#v", result)
+	return r
+}
+
+func statuses(r report) map[string]string {
+	out := map[string]string{}
+	for _, m := range r.Mutants {
+		out[strconv.Itoa(m.Line)+":"+strconv.Itoa(m.Column)+" "+m.Description] = m.Status
+	}
+	return out
+}
+
+func TestSwitchedRunMatchesCompilingEveryMutant(t *testing.T) {
+	root := calcModule(t)
+	switched := mutateReport(t, "--max-workers", "4")
+	compiled := mutateReport(t, "--no-schemata")
+
+	want, got := statuses(compiled), statuses(switched)
+	if len(want) == 0 || len(want) != len(got) {
+		t.Fatalf("mutant sets differ: %v vs %v", want, got)
+	}
+	for key, status := range want {
+		if got[key] != status {
+			t.Errorf("%s: compiled=%s switched=%s", key, status, got[key])
 		}
 	}
-	content, err := os.ReadFile(sourcePath)
+	modes := map[string]int{}
+	for _, m := range switched.Mutants {
+		modes[m.Mode]++
+	}
+	if modes[ModeSwitched] == 0 {
+		t.Fatalf("no mutant ran switched: %v", modes)
+	}
+	if switched.Summary[StatusSurvived] == 0 || switched.Summary[StatusKilled] == 0 || switched.Summary[StatusTimeout] == 0 {
+		t.Fatalf("expected killed, survived and timed-out mutants: %v", switched.Summary)
+	}
+	content, err := os.ReadFile(filepath.Join(root, "calc", "calc.go"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(content) != original {
-		t.Fatalf("parallel run changed source file:\n%s", content)
+	if !strings.HasPrefix(string(content), calcSource) || !strings.Contains(string(content), "mutate4go-manifest-begin") {
+		t.Fatalf("source changed beyond the manifest footer:\n%s", content)
 	}
-	entries, err := os.ReadDir(filepath.Join(root, "target", "mutation-workers"))
-	if err != nil && !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(root, "target")); !os.IsNotExist(err) {
+		t.Fatalf("run left a target directory in the project: %v", err)
+	}
+}
+
+func TestManifestDirLeavesSourceUntouched(t *testing.T) {
+	root := calcModule(t)
+	dir := filepath.Join(t.TempDir(), "manifests")
+	mutateReport(t, "--manifest-dir", dir, "--lines", "14")
+	content, _ := os.ReadFile(filepath.Join(root, "calc", "calc.go"))
+	if string(content) != calcSource {
+		t.Fatalf("source was modified:\n%s", content)
+	}
+	entries, _ := os.ReadDir(dir)
+	if len(entries) != 1 {
+		t.Fatalf("expected one external manifest, got %d", len(entries))
+	}
+}
+
+// A check that reads the source from disk never sees an overlay; --in-place
+// is the way to run such a command faithfully.
+func TestInPlaceRunsMixedCommandsFaithfully(t *testing.T) {
+	root := calcModule(t)
+	r := mutateReport(t, "--lines", "14", "--in-place", "--test-command", "! grep -q '>  *18' calc/calc.go && go test ./...")
+	assertInPlaceKill(t, root, r)
+}
+
+func TestCommandIgnoringOverlaysFallsBackToInPlace(t *testing.T) {
+	root := calcModule(t)
+	profile := CoverageProfile()
+	writeFile(t, profile, "")
+	cover := exec.Command("go", "test", "./...", "-coverprofile="+profile)
+	if out, err := cover.CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	r := mutateReport(t, "--lines", "14", "--reuse-coverage", "--test-command", "! grep -q '>  *18' calc/calc.go")
+	assertInPlaceKill(t, root, r)
+}
+
+func assertInPlaceKill(t *testing.T, root string, r report) {
+	t.Helper()
+	for _, m := range r.Mutants {
+		if m.Mode != "" && m.Mode != ModeInPlace {
+			t.Fatalf("expected in-place mode, got %s", m.Mode)
+		}
+	}
+	if r.Summary[StatusKilled] != 1 {
+		t.Fatalf("grep should kill the >= -> > mutant: %v", r.Summary)
+	}
+	content, _ := os.ReadFile(filepath.Join(root, "calc", "calc.go"))
+	if !strings.HasPrefix(string(content), calcSource) {
+		t.Fatalf("in-place run did not restore the source:\n%s", content)
+	}
+}
+
+func TestGeneratedFilesAreRefused(t *testing.T) {
+	calcModule(t)
+	writeFile(t, "calc/gen.go", "// Code generated by hand. DO NOT EDIT.\n\npackage calc\n\nfunc G() int { return 1 }\n")
+	options := cli.ValidateArgs([]string{"calc/gen.go"})
+	err := Run(options)
+	if err == nil || !strings.Contains(err.Error(), "--allow-generated") {
+		t.Fatalf("expected refusal, got %v", err)
+	}
+}
+
+func TestTimeoutKillsTheWholeProcessGroup(t *testing.T) {
+	pidFile := filepath.Join(t.TempDir(), "pid")
+	result := execute(command{Shell: "sleep 60 & echo $! > " + pidFile + "; wait", Timeout: 300 * time.Millisecond})
+	if !result.TimedOut {
+		t.Fatalf("expected timeout, got %+v", result)
+	}
+	data, err := os.ReadFile(pidFile)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if len(entries) != 0 {
-		t.Fatalf("expected worker run directory cleanup, found %d entries", len(entries))
+	pid, _ := strconv.Atoi(strings.TrimSpace(string(data)))
+	deadline := time.Now().Add(2 * time.Second)
+	for syscall.Kill(pid, 0) == nil {
+		if time.Now().After(deadline) {
+			t.Fatalf("grandchild %d survived the timeout", pid)
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }
 
 func TestCoverageCommandUsesConfiguredTestCommand(t *testing.T) {
-	command := coverageCommand("go test ./internal/foo -run TestThing")
-	expected := "go test ./internal/foo -run TestThing -coverprofile=target/coverage/coverage.out"
+	command := coverageCommand("go test ./internal/foo -run TestThing", "/tmp/c.out", "example.com/m/internal/foo")
+	expected := "go test ./internal/foo -run TestThing -coverpkg=example.com/m/internal/foo -coverprofile=/tmp/c.out"
 	if command != expected {
 		t.Fatalf("expected %q, got %q", expected, command)
 	}
 }
 
-func TestCopyProjectSkipsWorkerExcludedDirectories(t *testing.T) {
-	root := t.TempDir()
-	writeFile(t, filepath.Join(root, "go.mod"), "module sample\n")
-	writeFile(t, filepath.Join(root, "pkg", "sample.go"), "package pkg\n")
-	writeFile(t, filepath.Join(root, ".gocache", "cache"), "cache")
-	writeFile(t, filepath.Join(root, ".gomodcache", "mod"), "mod")
-	writeFile(t, filepath.Join(root, ".tools", "tool"), "tool")
-	writeFile(t, filepath.Join(root, "target", "coverage", "coverage.out"), "coverage")
-	writeFile(t, filepath.Join(root, "target", "mutation-workers", "old-run", "worker-1", "old"), "old")
-
-	workerRoot := filepath.Join(root, "target", "mutation-workers", "run-1", "worker-1")
-	if err := copyProject(root, workerRoot); err != nil {
-		t.Fatal(err)
+// Without -coverpkg a file exercised only by tests in another package reads
+// as uncovered and its mutants are skipped silently.
+func TestCoverageCommandMeasuresTheTargetPackageFromEveryTest(t *testing.T) {
+	if !strings.Contains(coverageCommand("go test ./...", "c.out", "example.com/m/pkg"), "-coverpkg=example.com/m/pkg") {
+		t.Fatal("coverage command omits -coverpkg")
 	}
-
-	assertExists(t, filepath.Join(workerRoot, "go.mod"))
-	assertExists(t, filepath.Join(workerRoot, "pkg", "sample.go"))
-	assertNotExists(t, filepath.Join(workerRoot, ".gocache"))
-	assertNotExists(t, filepath.Join(workerRoot, ".gomodcache"))
-	assertNotExists(t, filepath.Join(workerRoot, ".tools"))
-	assertNotExists(t, filepath.Join(workerRoot, "target", "coverage"))
-	assertNotExists(t, filepath.Join(workerRoot, "target", "mutation-workers", "old-run"))
+	own := coverageCommand("go test -coverpkg=./a ./...", "c.out", "example.com/m/pkg")
+	if strings.Count(own, "-coverpkg") != 1 {
+		t.Fatalf("caller's -coverpkg was overridden: %q", own)
+	}
 }
 
 func writeFile(t *testing.T, path, content string) {
@@ -101,30 +273,12 @@ func writeFile(t *testing.T, path, content string) {
 	}
 }
 
-func assertExists(t *testing.T, path string) {
-	t.Helper()
-	if _, err := os.Stat(path); err != nil {
-		t.Fatalf("expected %s to exist: %v", path, err)
+func TestServedFromCacheOnlyLooksAtTheMutatedPackage(t *testing.T) {
+	output := "ok  \texample.com/m/other\t(cached)\nok  \texample.com/m/pkg\t0.2s\n"
+	if servedFromCache(output, "example.com/m/pkg") {
+		t.Fatal("another package's cached result triggered a rerun")
 	}
-}
-
-func assertNotExists(t *testing.T, path string) {
-	t.Helper()
-	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Fatalf("expected %s not to exist, stat err=%v", path, err)
-	}
-}
-
-func booleanSite(index int, content, marker string) mutations.Site {
-	start := strings.Index(content, marker) + strings.Index(marker, "true")
-	return mutations.Site{
-		Index:       index,
-		Line:        index + 3,
-		StartOffset: start,
-		EndOffset:   start + len("true"),
-		Original:    "true",
-		Mutant:      "false",
-		Description: "true -> false",
-		FunctionID:  "func/sample",
+	if !servedFromCache("ok  \texample.com/m/pkg\t(cached)\n", "example.com/m/pkg") {
+		t.Fatal("cached result of the mutated package was accepted")
 	}
 }

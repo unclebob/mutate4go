@@ -49,16 +49,25 @@ mutate4go internal/foo/foo.go --mutate-all
 # Reuse existing coverage data without refreshing it
 mutate4go internal/foo/foo.go --reuse-coverage
 
-# Run mutations in parallel with isolated workers
+# Run up to 3 mutants at the same time
 mutate4go internal/foo/foo.go --max-workers 3
+
+# Per-mutant JSON report (read this instead of parsing the log)
+mutate4go internal/foo/foo.go --report-json /tmp/foo-mutation.json
+
+# Keep the manifest out of the source file
+mutate4go internal/foo/foo.go --manifest-dir ~/.cache/mutate4go-manifests
 ```
 
 The tool automatically:
 
-- Runs coverage with the configured test command plus `-coverprofile=target/coverage/coverage.out`
-- Runs a baseline test command, defaulting to `go test ./...`
-- Applies each mutation, runs tests with a timeout, and restores the source file
-- Runs mutations in parallel with isolated worker directories when `--max-workers` is greater than `1`
+- Refuses generated files (`// Code generated ... DO NOT EDIT.`) unless `--allow-generated`: survivors there cannot be fixed by editing the file
+- Runs coverage with the configured test command plus `-coverpkg` for the file's package, keeping the profile in the user cache dir
+- Runs an uncached baseline test command, defaulting to `go test ./...`
+- Compiles the selected mutants once behind run-time switches and hands them to the compiler through `go build -overlay`; the source file is never rewritten to run a mutant
+- Falls back to writing mutants into the file when the test command does not go through the go tool; use `--in-place` when the command also checks the source file on disk
+- Runs mutants in parallel in the same directory when `--max-workers` is greater than `1`
+- Kills the whole process tree of a test command that times out
 - Writes an embedded footer manifest with `tested_at` and function hashes after a run
 - Defaults to differential mutation when that footer manifest already exists
 - Can reuse existing coverage data with `--reuse-coverage`
@@ -85,6 +94,7 @@ Use `--update-manifest` when you want to accept the current file contents as the
 | **Killed** | Test caught the mutation | Tests are strong here |
 | **Survived** | Tests passed with mutant code | Write a test that would fail with the mutation |
 | **Timeout** | Mutation hit the timeout | Treated as killed because behavior changed |
+| **Invalid** | The mutant does not compile | Nothing to do; not counted as killed |
 | **Uncovered** | Coverage did not reach the site | Add or fix tests before mutation work |
 
 ## Workflow
